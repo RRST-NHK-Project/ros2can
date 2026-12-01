@@ -10,9 +10,39 @@ SPDX-License-Identifier: MIT
 #include "driver/pcnt.h"
 #include "frame_data.hpp"
 #include "pin_ctrl_init.hpp"
+#include "serial_task.hpp"
 #include <Arduino.h>
 
 constexpr uint32_t CTRL_PERIOD_MS = 5; // ピン更新周期（ミリ秒）
+
+// ---------------------------------------------------------------------
+// PCからの指令が途絶えた時にMDを止める  2026-11-30追加(TR独ステ)
+//
+// テンプレートの IO_MD_Output() は Rx_16Data / CanIoRxData の「最後に受け取った値」を
+// 使い続けるだけで、指令が途絶えたことを見ていない。serialLastValidRxMs() を参照して
+// いるのは damiao.cpp と robstride.cpp だけで、ここは参照していなかった。
+// そのため ros2can やPCが落ちても、DCモータが最後のデューティで回り続けてしまう
+// (駆動輪なので危険)。ここで時間を見て、途絶したらデューティ0を書く。
+//
+// Cytron MDD20A は PWM=Low で Brake(両出力Low)になるため、惰性で転がらず確実に
+// 止まる(MDD20A Datasheet Rev 1.0 Table 3 の真理値表)。
+//
+// ※MODE_CAN の子マイコン(soki_spare_tr_206 など)はUSBフレームを受けないので、
+//   serialLastValidRxMs() は常に0になる。子マイコンでMDを使う時は、CANフレームの
+//   受信時刻を見る別の仕組みが必要(ユニット2〜4を足す時の課題)。
+// ---------------------------------------------------------------------
+#if defined(MODE_CAN_HOST) || defined(MODE_IO)
+#define MD_CMD_TIMEOUT_MS 300 // damiao.cpp の DAMIAO_CMD_TIMEOUT_MS と同じ値
+static bool mdCmdStale() {
+    const uint32_t last = serialLastValidRxMs();
+    if (last == 0) {
+        return true; // 起動後まだ一度も受信していない = 動かさない
+    }
+    return (uint32_t)(millis() - last) > MD_CMD_TIMEOUT_MS;
+}
+#else
+static bool mdCmdStale() { return false; }
+#endif
 
 void IO_MD_Output();
 void IO_Servo_Outout();
@@ -49,25 +79,26 @@ void IO_Task(void *) {
 
 void IO_MD_Output() {
     // MD出力処理 (ENC1_MD/ENC2_MDでMDに切替えたチャンネルのみ)
+    const bool stale = mdCmdStale(); // 指令が途絶えていたら0を出す(上のコメント参照)
 #if defined(MODE_CAN) || defined(MODE_CAN_HOST)
 #if ENC1_MD == 1
-    int md1 = constrain((int)CanIoRxData[3], -MD_PWM_MAX, MD_PWM_MAX);
+    int md1 = stale ? 0 : constrain((int)CanIoRxData[3], -MD_PWM_MAX, MD_PWM_MAX);
     digitalWrite(MD1D, md1 > 0 ? HIGH : LOW);
     ledcWrite(0, abs(md1));
 #endif
 #if ENC2_MD == 1
-    int md2 = constrain((int)CanIoRxData[4], -MD_PWM_MAX, MD_PWM_MAX);
+    int md2 = stale ? 0 : constrain((int)CanIoRxData[4], -MD_PWM_MAX, MD_PWM_MAX);
     digitalWrite(MD2D, md2 > 0 ? HIGH : LOW);
     ledcWrite(1, abs(md2));
 #endif
 #else
 #if ENC1_MD == 1
-    int md1 = constrain((int)Rx_16Data[1], -MD_PWM_MAX, MD_PWM_MAX);
+    int md1 = stale ? 0 : constrain((int)Rx_16Data[1], -MD_PWM_MAX, MD_PWM_MAX);
     digitalWrite(MD1D, md1 > 0 ? HIGH : LOW);
     ledcWrite(0, abs(md1));
 #endif
 #if ENC2_MD == 1
-    int md2 = constrain((int)Rx_16Data[2], -MD_PWM_MAX, MD_PWM_MAX);
+    int md2 = stale ? 0 : constrain((int)Rx_16Data[2], -MD_PWM_MAX, MD_PWM_MAX);
     digitalWrite(MD2D, md2 > 0 ? HIGH : LOW);
     ledcWrite(1, abs(md2));
 #endif
