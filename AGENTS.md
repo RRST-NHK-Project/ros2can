@@ -51,7 +51,7 @@ pio run
   `#define NAME value` の行形式を崩したり、GUI対象マクロ(`_SIMPLE_MACROS`, `SERVO_MACROS`,
   `ADVANCED_MACROS`)を `#if` 分岐内で複数定義したりすると、生成機能が壊れる/全分岐が同値に書き換わる。
   config.hpp を変更したら `test/test_firmware_config.py` を実行する。
-- **`BOARD_VARIANT`(SOKI/MES/SS)でピン配置・1ノードあたりスロット数がコンパイル時に変わる。**
+- **`BOARD_VARIANT`(SOKI/MES/SS/VAR)でピン配置・1ノードあたりスロット数がコンパイル時に変わる。**
   `CAN_SLOTS_PER_NODE`/`CAN_NODE_COUNT` はバリアント依存。異なるバリアントを同一CANバスに混在させる構成は現状未対応。
 - **`CAN_NODE_COUNT` は実接続ノード数に合わせる。** 存在しないノード宛に送るとACKエラーでホストがBus-Offになる。
 - **テンプレートの修正は `generated_firmware/` に自動では反映されない。** 生成物は書き込み時点のコピーで、
