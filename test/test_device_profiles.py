@@ -18,6 +18,8 @@ def test_var_profile_matches_firmware_slot_layout():
     for node in range(4):
         base = node * 5
         prefix = f"N{node + 1}"
+        assert tx[base + 0] == f"{prefix} TR1"
+        assert tx[base + 1] == f"{prefix} TR2"
         assert tx[base + 3] == f"{prefix} MD1"
         assert [rx[base + i] for i in range(5)] == [
             f"{prefix} {name}" for name in ("SW1", "SW2", "SW3", "ENC1", "ENC2")]

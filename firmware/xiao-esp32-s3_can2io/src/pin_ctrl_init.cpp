@@ -277,10 +277,17 @@ void IO_init() {
 #elif BOARD_VARIANT == BOARD_VAR
 
 void IO_init() {
-    // SOKIからサーボとMD2を除いた構成。ENC1は常時エンコーダ、ENC2とMD1はピン共有
-    // (config.hppのENC2_MDで選択)、SW1-3は専用ピンで常時スイッチ入力。
+    // SOKIからサーボとMD2を除いた構成。ENC1とTR1/TR2はピン共有(config.hppのENC1_TRで選択)、
+    // ENC2とMD1はピン共有(config.hppのENC2_MDで選択)、SW1-3は専用ピンで常時スイッチ入力。
 
-    // ENC1: 常時エンコーダとして使用
+#if ENC1_TR == 1
+    // TR1/TR2の初期化 (ENC1_A/ENC1_Bをデジタル出力として使用)。起動時はOFF(LOW)
+    pinMode(TR1, OUTPUT);
+    pinMode(TR2, OUTPUT);
+    digitalWrite(TR1, LOW);
+    digitalWrite(TR2, LOW);
+#else
+    // ENC1: エンコーダとして使用
     gpio_set_pull_mode((gpio_num_t)ENC1_A, GPIO_PULLUP_ONLY);
     gpio_set_pull_mode((gpio_num_t)ENC1_B, GPIO_PULLUP_ONLY);
 
@@ -318,6 +325,7 @@ void IO_init() {
     // チャタリング防止のフィルターを有効化
     pcnt_filter_enable(PCNT_UNIT_0);
     pcnt_set_filter_value(PCNT_UNIT_0, PCNT_FILTER_VALUE);
+#endif
 
 #if ENC2_MD == 1
     // MD1の初期化 (ENC2_A/ENC2_BをPWM/DIRとして使用)。起動時はモータ停止(デューティ0、DIR=LOW)

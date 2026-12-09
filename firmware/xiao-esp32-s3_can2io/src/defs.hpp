@@ -120,6 +120,10 @@ SPDX-License-Identifier: MIT
 #define MD1P ENC2_A // MD1 PWM
 #define MD1D ENC2_B // MD1 DIR
 
+// TR (デジタルON/OFF出力。ENC1とピン共有。config.hppのENC1_TRで切替)
+#define TR1 ENC1_A
+#define TR2 ENC1_B
+
 // スイッチ (専用ピン、常時スイッチ入力)
 #define SW1 7
 #define SW2 8

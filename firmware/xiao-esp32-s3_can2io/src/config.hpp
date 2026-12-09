@@ -121,6 +121,12 @@ SPDX-License-Identifier: MIT
 // (0=ENC2をエンコーダとして使用、1=SW2/SW3をスイッチとして使用)。
 #define ENC2_SW 0
 
+// BOARD_VAR専用: ENC1(ENC1_A/ENC1_B)を、ソレノイド等のON/OFF出力 TR1/TR2 として使うか選択する
+// (0=ENC1をエンコーダとして使用、1=ENC1_AをTR1、ENC1_BをTR2のデジタル出力として使用)。
+// TRに切替えるとENC1は読めなくなる(帰還スロットは0固定)。TR1/TR2は起動時LOW(OFF)、
+// 指令値が0以外でHIGH(ON)。2026-12-08追加。
+#define ENC1_TR 0
+
 // CANのノード割り当て設定
 // 1つのCANバス上でCAN_NODE_COUNTノードまで対応し、1ノードあたりCAN_SLOTS_PER_NODE
 // スロットをCANで送受信する。ビットレートは1Mbps固定(can_task.cpp)。

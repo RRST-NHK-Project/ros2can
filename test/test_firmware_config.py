@@ -37,6 +37,7 @@ SAMPLE = """\
 #define ENC1_MD 1
 #define ENC2_MD 0
 #define ENC2_SW 0
+#define ENC1_TR 0
 
 #define SERVO_PWM_FREQ 50
 #define SERVO_PWM_RESOLUTION 14
@@ -94,6 +95,7 @@ def test_parse_config_reads_expected_values():
     assert cfg.multi == [0, 1, 0]
     assert cfg.enc_md == [1, 0]
     assert cfg.enc2_sw == 0
+    assert cfg.enc1_tr == 0
     assert cfg.board_variant == "BOARD_SOKI"
     assert cfg.available_boards == ["BOARD_SOKI", "BOARD_MES"]
     assert cfg.available_modes == [
@@ -216,6 +218,22 @@ def test_select_board_var_on_real_firmware_file():
     cfg.board_variant = "BOARD_VAR"
     changes = diff_lines(original, apply_config(original, cfg))
     assert [new for _, _old, new in changes] == ["#define BOARD_VARIANT BOARD_VAR"]
+
+
+def test_parse_config_defaults_enc1_tr_when_line_is_missing():
+    # ENC1_TRは後から追加した行。古い生成物(行が無い)も読めること
+    old_text = SAMPLE.replace("#define ENC1_TR 0\n", "")
+    cfg = parse_config(old_text)
+    assert cfg.enc1_tr == 0
+    assert apply_config(old_text, cfg) == old_text
+
+
+def test_apply_config_switches_enc1_tr_only():
+    cfg = parse_config(SAMPLE)
+    cfg.enc1_tr = 1
+    new_text = apply_config(SAMPLE, cfg)
+    assert [new for _, _old, new in diff_lines(SAMPLE, new_text)] == ["#define ENC1_TR 1"]
+    assert parse_config(new_text).enc1_tr == 1
 
 
 # ---------------- validate_output_name / generate_project ----------------

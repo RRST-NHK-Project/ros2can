@@ -25,7 +25,7 @@ import shutil
 from dataclasses import dataclass, field
 from typing import List, Tuple
 
-_SIMPLE_MACROS = ["DEVICE_ID", "CAN_ID", "MULTI1", "MULTI2", "MULTI3", "ENC1_MD", "ENC2_MD", "ENC2_SW"]
+_SIMPLE_MACROS = ["DEVICE_ID", "CAN_ID", "MULTI1", "MULTI2", "MULTI3", "ENC1_MD", "ENC2_MD", "ENC2_SW", "ENC1_TR"]
 
 _SERVO_FIELDS = ["MIN_US", "MAX_US", "MIN_DEG", "MAX_DEG", "INIT_DEG"]
 _SERVO_COUNT = 5  # SERVO1-5 (SERVO5はBOARD_SS専用だがconfig.hpp上は常に定義されている)
@@ -46,6 +46,12 @@ ADVANCED_MACROS = [
 ]
 
 _ALL_MACROS = _SIMPLE_MACROS + SERVO_MACROS + ADVANCED_MACROS
+
+# 後から追加したマクロと、その行が無い古いconfig.hppでの既定値。
+# generated_firmware/ の既存の生成物には無い行なので、必須にすると一覧表示や
+# 再読み込みで「見つかりません」エラーになる(2026-12-08、ENC1_TR追加時)。
+# 行が無いconfig.hppへは書き込まない(apply_configは既存の行だけを置換する)。
+_OPTIONAL_MACRO_DEFAULTS = {"ENC1_TR": 0}
 
 CONFIG_HPP_REL_PATH = os.path.join("src", "config.hpp")
 _COPY_IGNORE = shutil.ignore_patterns(".pio", ".vscode", "__pycache__", "*.pyc")
@@ -80,6 +86,7 @@ class FirmwareConfig:
     multi: List[int] = field(default_factory=lambda: [0, 0, 0])
     enc_md: List[int] = field(default_factory=lambda: [0, 0])
     enc2_sw: int = 0  # BOARD_MES専用(ENC2とSW2/SW3のピン共有切替)。他基板では未使用
+    enc1_tr: int = 0  # BOARD_VAR専用(ENC1とTR1/TR2のピン共有切替)。他基板では未使用
     available_modes: List[str] = field(default_factory=list)
 
     # ---- サーボ設定 (SERVO1-5、SERVO5はBOARD_SS専用) ----
@@ -110,6 +117,9 @@ def parse_config(text: str) -> FirmwareConfig:
                 values[name] = int(m.group("value"), 0)
                 break
         else:
+            if name in _OPTIONAL_MACRO_DEFAULTS:
+                values[name] = _OPTIONAL_MACRO_DEFAULTS[name]
+                continue
             raise ValueError(f"config.hpp内に #define {name} が見つかりません。")
 
     mode = None
@@ -158,6 +168,7 @@ def parse_config(text: str) -> FirmwareConfig:
         multi=[values["MULTI1"], values["MULTI2"], values["MULTI3"]],
         enc_md=[values["ENC1_MD"], values["ENC2_MD"]],
         enc2_sw=values["ENC2_SW"],
+        enc1_tr=values["ENC1_TR"],
         available_modes=available_modes,
         servo_min_us=[values[f"SERVO{i}_MIN_US"] for i in range(1, _SERVO_COUNT + 1)],
         servo_max_us=[values[f"SERVO{i}_MAX_US"] for i in range(1, _SERVO_COUNT + 1)],
@@ -192,6 +203,7 @@ def apply_config(text: str, cfg: FirmwareConfig) -> str:
         "ENC1_MD": cfg.enc_md[0],
         "ENC2_MD": cfg.enc_md[1],
         "ENC2_SW": cfg.enc2_sw,
+        "ENC1_TR": cfg.enc1_tr,
         "SERVO_PWM_FREQ": cfg.servo_pwm_freq,
         "SERVO_PWM_RESOLUTION": cfg.servo_pwm_resolution,
         "MD_PWM_FREQ": cfg.md_pwm_freq,

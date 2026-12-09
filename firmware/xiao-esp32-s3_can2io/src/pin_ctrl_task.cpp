@@ -290,8 +290,9 @@ void IO_SW_Input() {
 #elif BOARD_VARIANT == BOARD_VAR
 // SOKIからサーボとMD2を除いた構成。スロット位置はSOKIと同じにしてある
 // (GUIのプロファイルやROS側でSOKIと同じ位置で読み書きできるようにするため)。
-// CanIoRxData: 3=MD1(ENC2_MD==1のみ)、0-2/4は未使用。
-// CanIoTxData: 0-2=SW1-3, 3=ENC1, 4=ENC2(ENC2_MD==1の間は0)。frame_data.hppのコメントも参照。
+// CanIoRxData: 0=TR1, 1=TR2(ENC1_TR==1のみ。SOKIのDO1/DO2と同じ位置)、3=MD1(ENC2_MD==1のみ)、
+// 2/4は未使用。
+// CanIoTxData: 0-2=SW1-3, 3=ENC1(ENC1_TR==1の間は0), 4=ENC2(ENC2_MD==1の間は0)。frame_data.hppのコメントも参照。
 
 void IO_MD_Output() {
     // MD出力処理 (ENC2_MDでMDに切替えた場合のみ。MD1はENC2のピンを使う)
@@ -311,14 +312,26 @@ void IO_Servo_Outout() {
 }
 
 void IO_TR_Output() {
-    // BOARD_VARにTRポートは無い
+    // TR出力処理 (ENC1_TRでTRに切替えた場合のみ。TR1/TR2はENC1のピンを使う)
+    // 0以外でON。SOKIのMULTIn=2(デジタル出力)と同じスロット位置・同じ判定にしてある。
+#if ENC1_TR == 1
+#if defined(MODE_CAN) || defined(MODE_CAN_HOST)
+    digitalWrite(TR1, CanIoRxData[0] != 0 ? HIGH : LOW);
+    digitalWrite(TR2, CanIoRxData[1] != 0 ? HIGH : LOW);
+#else
+    digitalWrite(TR1, Rx_16Data[9] != 0 ? HIGH : LOW);
+    digitalWrite(TR2, Rx_16Data[10] != 0 ? HIGH : LOW);
+#endif
+#endif
 }
 
 void IO_ENC_Input() {
-    // ENC入力処理 (ENC2_MDでMDに切替えた場合、ENC2は0のまま送る)
+    // ENC入力処理 (ENC1_TRでTRに、ENC2_MDでMDに切替えた場合、そのENCは0のまま送る)
     int16_t enc1 = 0;
     int16_t enc2 = 0;
+#if ENC1_TR == 0
     pcnt_get_counter_value(PCNT_UNIT_0, &enc1);
+#endif
 #if ENC2_MD == 0
     pcnt_get_counter_value(PCNT_UNIT_1, &enc2);
 #endif

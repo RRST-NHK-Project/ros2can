@@ -167,7 +167,7 @@ class FirmwareDialog(QDialog):
 
         gen_note = QLabel(
             "xiao-esp32-s3_can2io をテンプレートに、DEVICE_ID・CAN_ID・モード・基板"
-            "(BOARD_VARIANT)・MULTI1-3・ENC1_MD/ENC2_MD/ENC2_SW・サーボ設定・高度な設定を"
+            "(BOARD_VARIANT)・MULTI1-3・ENC1_MD/ENC2_MD/ENC2_SW/ENC1_TR・サーボ設定・高度な設定を"
             "反映したプロジェクト一式を generated_firmware/<名前>/ へ生成します"
             "(テンプレート自体は書き換えません)。ROBOMASのPIDゲイン等、その他の設定"
             "(チューニング値)には一切触れません。")
@@ -252,6 +252,15 @@ class FirmwareDialog(QDialog):
             "BOARD_MES専用。ENC2とSW2/SW3はピン共有のため、どちらで使うかを選択します。"
             "他のBOARD_VARIANTでは無視されます。")
         form.addRow("ENC2_SW (BOARD_MES専用):", self.enc2_sw_combo)
+
+        self.enc1_tr_combo = QComboBox()
+        self.enc1_tr_combo.addItem("ENC1 (エンコーダ) (0)", 0)
+        self.enc1_tr_combo.addItem("TR1/TR2 (デジタル出力) (1)", 1)
+        self.enc1_tr_combo.setToolTip(
+            "BOARD_VAR専用。ENC1_AをTR1、ENC1_BをTR2のON/OFF出力として使うかを選択します"
+            "(指令0以外でON、起動時OFF)。TRにするとENC1は読めません。"
+            "他のBOARD_VARIANTでは無視されます。")
+        form.addRow("ENC1_TR (BOARD_VAR専用):", self.enc1_tr_combo)
 
         gen_layout.addLayout(form)
 
@@ -482,6 +491,7 @@ class FirmwareDialog(QDialog):
         for combo, value in zip(self.enc_md_combos, cfg.enc_md):
             combo.setCurrentIndex(combo.findData(value))
         self.enc2_sw_combo.setCurrentIndex(self.enc2_sw_combo.findData(cfg.enc2_sw))
+        self.enc1_tr_combo.setCurrentIndex(self.enc1_tr_combo.findData(cfg.enc1_tr))
 
         for spin, value in zip(self.servo_min_us_spins, cfg.servo_min_us):
             spin.setValue(value)
@@ -535,6 +545,7 @@ class FirmwareDialog(QDialog):
             multi=[combo.currentData() for combo in self.multi_combos],
             enc_md=[combo.currentData() for combo in self.enc_md_combos],
             enc2_sw=self.enc2_sw_combo.currentData(),
+            enc1_tr=self.enc1_tr_combo.currentData(),
             available_modes=self._cfg.available_modes,
             servo_min_us=[spin.value() for spin in self.servo_min_us_spins],
             servo_max_us=[spin.value() for spin in self.servo_max_us_spins],

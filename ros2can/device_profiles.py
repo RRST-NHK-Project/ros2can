@@ -292,9 +292,11 @@ def _append_var_node_channels(
     """BOARD_VAR (xiao-esp32-s3_can2io) の1ノード分のチャンネルを tx/rx に追加する。
 
     SOKIからサーボとMD2を除いた構成(2026-11-21追加)。スロット位置はSOKIと同じ
-    (指令3=MD1 / 帰還0-2=SW1-3, 3=ENC1, 4=ENC2)で、指令0-2・4は未使用。
-    ENC2とMD1はピン共有で、ファームウェアconfig.hppのENC2_MD(0=ENC2エンコーダ/
-    1=MD1)でどちらを使うかコンパイル時に固定する。ENC1とSW1-3は常時有効。
+    (指令0=TR1, 1=TR2, 3=MD1 / 帰還0-2=SW1-3, 3=ENC1, 4=ENC2)で、指令2・4は未使用。
+    ENC1とTR1/TR2はピン共有で、config.hppのENC1_TR(0=ENC1エンコーダ/1=TR1+TR2)で、
+    ENC2とMD1もピン共有で、ENC2_MD(0=ENC2エンコーダ/1=MD1)で、どちらを使うか
+    コンパイル時に固定する。SW1-3は常時有効。TR1/TR2はSOKIのDO1/DO2と同じ位置・判定
+    (0以外でON、2026-12-08追加)。
     [firmware/xiao-esp32-s3_can2io/src/pin_ctrl_task.cpp のIO_MD_Output/IO_ENC_Input/
     IO_SW_Input(BOARD_VAR節)のスロット割当と一致させること]
     """
@@ -304,6 +306,9 @@ def _append_var_node_channels(
     group_cmd = f"ノード{node_no} (CAN_ID={can_id}, VAR) 指令"
     group_fb = f"ノード{node_no} (CAN_ID={can_id}, VAR) 帰還"
 
+    for s in range(2):
+        tx.append(ChannelDef(base + s, f"N{node_no} TR{s + 1}", DIGITAL_OUT, group=group_cmd,
+                              note=f"ENC1_{'AB'[s]} とピン共有。ENC1_TR=1(TR)のときのみ有効。0以外でON"))
     tx.append(ChannelDef(base + 3, f"N{node_no} MD1", MOTOR, group=group_cmd,
                           min=-md_pwm_max, max=md_pwm_max,
                           note="ENC2 とピン共有。ENC2_MD=1(MD)のときのみ有効。"
@@ -313,7 +318,9 @@ def _append_var_node_channels(
         rx.append(ChannelDef(base + s, f"N{node_no} SW{s + 1}", DIGITAL_IN, group=group_fb,
                               note="専用ピン、常時有効"))
     rx.append(ChannelDef(base + 3, f"N{node_no} ENC1", COUNTER, group=group_fb, unit="count",
-                          zeroable=True, note="常時エンコーダ"))
+                          zeroable=True,
+                          note="TR1/TR2 とピン共有。ENC1_TR=0(エンコーダ)のときのみ有効"
+                               "(ENC1_TR=1の間は常に0)"))
     rx.append(ChannelDef(base + 4, f"N{node_no} ENC2", COUNTER, group=group_fb, unit="count",
                           zeroable=True,
                           note="MD1 とピン共有。ENC2_MD=0(エンコーダ)のときのみ有効"
@@ -348,8 +355,8 @@ def make_var_host_profile(
         description=(
             f"BOARD_VAR / MODE_CAN_HOST 用。24スロットを CAN バス上の最大"
             f"{node_count}ノードへ{slots_per_node}スロットずつ分配する。各ノードは "
-            "MD1(指令) / SW1-3+ENC1-2(帰還)を担当し、スロット位置はSOKIと同じ。"
-            "ENC2とMD1はピン共有でconfig.hppのENC2_MDにより排他切替(コンパイル時固定)。"
+            "TR1-2+MD1(指令) / SW1-3+ENC1-2(帰還)を担当し、スロット位置はSOKIと同じ。"
+            "ENC1とTR1/TR2はconfig.hppのENC1_TR、ENC2とMD1はENC2_MDにより排他切替(コンパイル時固定)。"
             "ノード数・スロット数はプロファイル編集で変更可能。"
         ),
         tx=tx,
