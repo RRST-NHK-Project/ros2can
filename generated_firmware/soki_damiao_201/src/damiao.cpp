@@ -79,6 +79,61 @@
 #include <cmath>
 #include <cstring>
 
+// ---------------------------------------------------------------------
+// 操舵の原点センサー(MISUMI C-MSX951N-2M-R、NPN出力)  2026-11-17追加
+// 配線(SOKI基板 ENC2ポート): 茶=+5V 青=GND 黒(出力1・遮光時ON)=ENC2_A(GPIO5)
+//   白(出力2・入光時ON)は使わない(先端を絶縁しておく)。
+//   内部プルアップ(3.3V)で読む。外付けのプルアップは付けない(5Vに引くとESP32が壊れる)。
+// PCへは serial_rx の DAMIAO_ORIGIN_SENSOR_SLOT 番に次の値で送る(br_drive/origin_sensor_node が読む):
+//   1=スリットは空(黒がOFF)  2=スリットに物がある = 原点(黒がON)
+//   (0 のままなら、このファームはセンサーを読んでいない)
+//   ※黒が断線・センサーの電源が切れた時も 1(空)になる(区別できない)。
+// 使わない時は config.hpp に #define DAMIAO_ORIGIN_SENSOR_DISABLE を書く。
+// ピンやスロットを変える時は、config.hpp に同じ名前で #define すればそちらが優先される。
+//
+// 【端の瞬間の位置の記録】(2026-12-16 追加、ブランチ feature/damiao-origin-edge-capture で試し中)
+//   センサーの値が切り替わった瞬間(端を通った瞬間)の、操舵モータの位置を記録して PC へ送る。
+//   PC で端を見つけると、シリアル・ROS の遅れ(約 8ms ± 5ms)の分だけ位置がずれるため。
+//   ・ENC2_A の割り込みで、切り替わった時刻[µs]を取る。1ms 待ってピンを読み直し、同じ値なら本物の端とする
+//     (チャタリング対策)。
+//   ・その時刻の位置 = 最後に受け取った帰還の位置 + 速度 × (端の時刻 − 帰還の時刻)
+//     (帰還は有効中 5ms ごと。DAMIAO_ORIGIN_EDGE_MAX_AGE_US より古い帰還しか無い時は記録しない)。
+//   ・PC へは次の2つの枠で送る(1枚にモータ2台の時に空いている所):
+//       DAMIAO_ORIGIN_EDGE_POS_SLOT(21): 端の瞬間の位置 0.001rad(帰還と同じ ±12.5rad で一周する値)
+//       DAMIAO_ORIGIN_EDGE_SEQ_SLOT(22): 端の番号。下14bit = 端の回数(1〜16383 で回る)、bit14 = 1 なら
+//                                        原点に入った(OFF→ON)、0 なら抜けた(ON→OFF)。0 = まだ端が無い
+//     位置の枠を先に書いてから番号の枠を書くので、PC は「番号が変わったら位置を読む」でよい。
+//   ・DAMIAO_ORIGIN_EDGE_MOTOR = 端の位置を記録するモータ(0 始まり。操舵 = モータ1 = 0)。
+//   使わない時は config.hpp に #define DAMIAO_ORIGIN_EDGE_DISABLE を書く(23番の ON/OFF は今までどおり送る)。
+// ---------------------------------------------------------------------
+#ifndef DAMIAO_ORIGIN_SENSOR_DISABLE
+#ifndef DAMIAO_ORIGIN_SENSOR_PIN
+#define DAMIAO_ORIGIN_SENSOR_PIN ENC2_A // 黒線
+#endif
+#ifndef DAMIAO_ORIGIN_SENSOR_SLOT
+#define DAMIAO_ORIGIN_SENSOR_SLOT 23
+#endif
+#define DAMIAO_ORIGIN_SENSOR_ENABLED 1
+#ifndef DAMIAO_ORIGIN_EDGE_DISABLE
+#ifndef DAMIAO_ORIGIN_EDGE_MOTOR
+#define DAMIAO_ORIGIN_EDGE_MOTOR 0
+#endif
+#ifndef DAMIAO_ORIGIN_EDGE_POS_SLOT
+#define DAMIAO_ORIGIN_EDGE_POS_SLOT 21
+#endif
+#ifndef DAMIAO_ORIGIN_EDGE_SEQ_SLOT
+#define DAMIAO_ORIGIN_EDGE_SEQ_SLOT 22
+#endif
+#ifndef DAMIAO_ORIGIN_EDGE_SETTLE_US
+#define DAMIAO_ORIGIN_EDGE_SETTLE_US 1000 // 割り込みの後、これだけ待ってピンを読み直す[µs]
+#endif
+#ifndef DAMIAO_ORIGIN_EDGE_MAX_AGE_US
+#define DAMIAO_ORIGIN_EDGE_MAX_AGE_US 50000 // 端の時刻と帰還の時刻がこれ以上離れていたら記録しない[µs]
+#endif
+#define DAMIAO_ORIGIN_EDGE_ENABLED 1
+#endif
+#endif
+
 namespace {
 
 constexpr int SLOTS_PER_MOTOR = 6;
@@ -211,6 +266,18 @@ uint32_t g_enabled_at_ms[kMotorCount] = {0}; // 有効化が終わった時刻
 float g_fb_vel[kMotorCount] = {0};          // 最後に受け取った速度[rad/s](暴走の見張り用)
 RunawayGuard g_guard[kMotorCount];          // 暴走の見張り(runaway_guard.hpp)
 bool g_latch_runaway[kMotorCount] = {false}; // ラッチの理由が暴走か(状態7で知らせる)
+
+#ifdef DAMIAO_ORIGIN_EDGE_ENABLED
+// 端の瞬間の位置の記録(上の説明を参照)
+float g_edge_fb_pos = 0.0f;           // 端を記録するモータの、最後の帰還の位置[rad](±P_MAX)
+float g_edge_fb_vel = 0.0f;           //                         最後の帰還の速度[rad/s]
+uint32_t g_edge_fb_us = 0;            //                         その帰還を受け取った時刻[µs]
+bool g_edge_have_fb = false;          // 帰還を1回でも受け取ったか
+volatile uint32_t g_edge_isr_us = 0;  // 割り込みで取った、切り替わった時刻[µs]
+volatile bool g_edge_isr_pending = false; // 割り込みが来て、まだ確かめていない
+bool g_edge_level_on = false;         // 最後に確かめた端の後の状態(true = 原点 = 遮光)
+uint16_t g_edge_count = 0;            // 端の回数(1〜16383 で回る。0 は「まだ無い」に取っておく)
+#endif
 
 // POS_VELを有効にしてよいか(内部の位置が分かっていて、小さいこと)。
 bool posVelAllowed(int m) {
@@ -564,6 +631,15 @@ void receiveFeedback() {
         }
         g_last_fb_pos[m] = position;
         g_have_fb_pos[m] = true;
+#ifdef DAMIAO_ORIGIN_EDGE_ENABLED
+        if (m == DAMIAO_ORIGIN_EDGE_MOTOR) {
+            // 端の瞬間の位置を出すために、帰還の位置・速度と受け取った時刻[µs]を覚える
+            g_edge_fb_pos = position;
+            g_edge_fb_vel = velocity;
+            g_edge_fb_us = micros();
+            g_edge_have_fb = true;
+        }
+#endif
 
         const int off = m * SLOTS_PER_MOTOR;
         // Tx側の+0〜+2は指令(Rx側)用のスロットで帰還では未使用だったため流用する。
@@ -589,6 +665,101 @@ void receiveFeedback() {
     }
 }
 
+#ifdef DAMIAO_ORIGIN_SENSOR_ENABLED
+static_assert(DAMIAO_ORIGIN_SENSOR_SLOT >= kMotorCount * SLOTS_PER_MOTOR && DAMIAO_ORIGIN_SENSOR_SLOT < Rx16NUM,
+              "DAMIAO_ORIGIN_SENSOR_SLOTがモータの帰還と重なっている(モータ4台の時は使えない)");
+
+// 原点センサーの値: 1=空 2=原点
+constexpr int16_t ORIGIN_EMPTY = 1;
+constexpr int16_t ORIGIN_DETECTED = 2;
+// 同じ読み取りがこの回数(×5ms)続いたら値を変える(ノイズ・チャタリング対策)
+constexpr int ORIGIN_STABLE_COUNT = 3;
+
+void readOriginSensor() {
+    // NPN出力: ON = GNDに落ちる = LOW
+    const bool dark_on = digitalRead(DAMIAO_ORIGIN_SENSOR_PIN) == LOW;
+    const int16_t now = dark_on ? ORIGIN_DETECTED : ORIGIN_EMPTY;
+
+    static int16_t candidate = 0;
+    static int count = 0;
+    static int16_t stable = 0; // 0 = まだ決まっていない(PCへは送らない)
+    if (now == candidate) {
+        if (count < ORIGIN_STABLE_COUNT) {
+            count++;
+        }
+    } else {
+        candidate = now;
+        count = 1;
+    }
+    if (count >= ORIGIN_STABLE_COUNT) {
+        stable = candidate;
+    }
+    if (stable != 0) {
+        serialWriteTx(DAMIAO_ORIGIN_SENSOR_SLOT, &stable, 1);
+    }
+}
+#endif
+
+#ifdef DAMIAO_ORIGIN_EDGE_ENABLED
+static_assert(DAMIAO_ORIGIN_EDGE_MOTOR >= 0 && DAMIAO_ORIGIN_EDGE_MOTOR < kMotorCount,
+              "DAMIAO_ORIGIN_EDGE_MOTORはDAMIAO_MOTORSの行の範囲(0始まり)にすること");
+static_assert(DAMIAO_ORIGIN_EDGE_POS_SLOT >= kMotorCount * SLOTS_PER_MOTOR && DAMIAO_ORIGIN_EDGE_POS_SLOT < Rx16NUM &&
+                  DAMIAO_ORIGIN_EDGE_SEQ_SLOT >= kMotorCount * SLOTS_PER_MOTOR && DAMIAO_ORIGIN_EDGE_SEQ_SLOT < Rx16NUM,
+              "DAMIAO_ORIGIN_EDGE_POS_SLOT・SEQ_SLOTがモータの帰還と重なっている(モータ3台以上の時は使えない)");
+static_assert(DAMIAO_ORIGIN_EDGE_POS_SLOT != DAMIAO_ORIGIN_EDGE_SEQ_SLOT &&
+                  DAMIAO_ORIGIN_EDGE_POS_SLOT != DAMIAO_ORIGIN_SENSOR_SLOT &&
+                  DAMIAO_ORIGIN_EDGE_SEQ_SLOT != DAMIAO_ORIGIN_SENSOR_SLOT,
+              "原点センサーの3つの枠(ON/OFF・端の位置・端の番号)は別々の番号にすること");
+
+// 割り込み: 切り替わった時刻だけ取る(重い処理はしない)。確かめる前に来た2回目以降(チャタリング)は、
+// 最初の時刻を残す
+void IRAM_ATTR originEdgeIsr() {
+    if (!g_edge_isr_pending) {
+        g_edge_isr_us = micros();
+        g_edge_isr_pending = true;
+    }
+}
+
+// damiaoTask から 5ms ごとに呼ぶ: 割り込みの後 SETTLE_US たったらピンを読み直し、本物の端なら記録して送る
+void processOriginEdge() {
+    if (!g_edge_isr_pending) {
+        return;
+    }
+    const uint32_t isr_us = g_edge_isr_us;
+    const uint32_t now_us = micros();
+    if ((uint32_t)(now_us - isr_us) < DAMIAO_ORIGIN_EDGE_SETTLE_US) {
+        return; // まだ揺れているかもしれない
+    }
+    g_edge_isr_pending = false;
+    const bool on = digitalRead(DAMIAO_ORIGIN_SENSOR_PIN) == LOW; // NPN: ON = LOW
+    if (on == g_edge_level_on) {
+        return; // 行って戻っただけ(チャタリング)。端ではない
+    }
+    g_edge_level_on = on;
+    if (!g_edge_have_fb) {
+        return; // 位置が分からない
+    }
+    // 端の時刻と帰還の時刻の差[s](端の方が前なら負)。離れすぎていたら位置を出せないので送らない
+    const int32_t dt_us = (int32_t)(isr_us - g_edge_fb_us);
+    if (dt_us > DAMIAO_ORIGIN_EDGE_MAX_AGE_US || dt_us < -DAMIAO_ORIGIN_EDGE_MAX_AGE_US) {
+        return;
+    }
+    float pos = g_edge_fb_pos + g_edge_fb_vel * (dt_us * 1e-6f);
+    // 帰還と同じ ±P_MAX の範囲に戻す
+    if (pos > DAMIAO_P_MAX) {
+        pos -= 2.0f * DAMIAO_P_MAX;
+    } else if (pos < -DAMIAO_P_MAX) {
+        pos += 2.0f * DAMIAO_P_MAX;
+    }
+    g_edge_count = (uint16_t)(g_edge_count % 0x3FFF + 1); // 1〜16383
+    const int16_t pos_slot = physicalToSlot(pos, POS_SCALE);
+    const int16_t seq_slot = (int16_t)(g_edge_count | (on ? 0x4000 : 0));
+    // 位置を先に書いてから番号を書く(PC は番号が変わったら位置を読む)
+    serialWriteTx(DAMIAO_ORIGIN_EDGE_POS_SLOT, &pos_slot, 1);
+    serialWriteTx(DAMIAO_ORIGIN_EDGE_SEQ_SLOT, &seq_slot, 1);
+}
+#endif
+
 } // namespace
 
 void damiaoInit() {
@@ -596,6 +767,13 @@ void damiaoInit() {
         g_init_step[m] = INIT_IDLE;
         g_latched[m] = true; // PCが0を送るまで動かさない
     }
+#ifdef DAMIAO_ORIGIN_SENSOR_ENABLED
+    pinMode(DAMIAO_ORIGIN_SENSOR_PIN, INPUT_PULLUP);
+#endif
+#ifdef DAMIAO_ORIGIN_EDGE_ENABLED
+    g_edge_level_on = digitalRead(DAMIAO_ORIGIN_SENSOR_PIN) == LOW;
+    attachInterrupt(digitalPinToInterrupt(DAMIAO_ORIGIN_SENSOR_PIN), originEdgeIsr, CHANGE);
+#endif
     // 受信キューは返事が数台分まとめて届いても溢れないよう少し長めにする
     if (!twaiInstall(16)) {
         Serial.println("[ERR] damiao: TWAI install failed");
@@ -610,6 +788,12 @@ void damiaoTask(void *pvParameters) {
         receiveFeedback();
         sendCommands();
         requestFeedbackWhileDisabled();
+#ifdef DAMIAO_ORIGIN_SENSOR_ENABLED
+        readOriginSensor();
+#endif
+#ifdef DAMIAO_ORIGIN_EDGE_ENABLED
+        processOriginEdge();
+#endif
         vTaskDelay(5); // 200Hz (ros2canのcubemars.cpp/robomas.cppと同じ周期)
     }
 }
