@@ -99,19 +99,19 @@
 //   ・その時刻の位置 = 最後に受け取った帰還の位置 + 速度 × (端の時刻 − 帰還の時刻)
 //     (帰還は有効中 5ms ごと。DAMIAO_ORIGIN_EDGE_MAX_AGE_US より古い帰還しか無い時は記録しない)。
 //   ・PC へは次の2つの枠で送る(1枚にモータ2台の時に空いている所):
-//       DAMIAO_ORIGIN_EDGE_POS_SLOT(21): 端の瞬間の位置 0.001rad(帰還と同じ ±12.5rad で一周する値)
-//       DAMIAO_ORIGIN_EDGE_SEQ_SLOT(22): 端の番号。下14bit = 端の回数(1〜16383 で回る)、bit14 = 1 なら
+//       DAMIAO_ORIGIN_EDGE_POS_SLOT(17): 端の瞬間の位置 0.001rad(帰還と同じ ±12.5rad で一周する値)
+//       DAMIAO_ORIGIN_EDGE_SEQ_SLOT(18): 端の番号。下14bit = 端の回数(1〜16383 で回る)、bit14 = 1 なら
 //                                        原点に入った(OFF→ON)、0 なら抜けた(ON→OFF)。0 = まだ端が無い
 //     位置の枠を先に書いてから番号の枠を書くので、PC は「番号が変わったら位置を読む」でよい。
 //   ・DAMIAO_ORIGIN_EDGE_MOTOR = 端の位置を記録するモータ(0 始まり。操舵 = モータ1 = 0)。
-//   使わない時は config.hpp に #define DAMIAO_ORIGIN_EDGE_DISABLE を書く(23番の ON/OFF は今までどおり送る)。
+//   使わない時は config.hpp に #define DAMIAO_ORIGIN_EDGE_DISABLE を書く(19番の ON/OFF は今までどおり送る)。
 // ---------------------------------------------------------------------
 #ifndef DAMIAO_ORIGIN_SENSOR_DISABLE
 #ifndef DAMIAO_ORIGIN_SENSOR_PIN
 #define DAMIAO_ORIGIN_SENSOR_PIN ENC2_A // 黒線
 #endif
 #ifndef DAMIAO_ORIGIN_SENSOR_SLOT
-#define DAMIAO_ORIGIN_SENSOR_SLOT 23
+#define DAMIAO_ORIGIN_SENSOR_SLOT 19
 #endif
 #define DAMIAO_ORIGIN_SENSOR_ENABLED 1
 #ifndef DAMIAO_ORIGIN_EDGE_DISABLE
@@ -119,10 +119,10 @@
 #define DAMIAO_ORIGIN_EDGE_MOTOR 0
 #endif
 #ifndef DAMIAO_ORIGIN_EDGE_POS_SLOT
-#define DAMIAO_ORIGIN_EDGE_POS_SLOT 21
+#define DAMIAO_ORIGIN_EDGE_POS_SLOT 17
 #endif
 #ifndef DAMIAO_ORIGIN_EDGE_SEQ_SLOT
-#define DAMIAO_ORIGIN_EDGE_SEQ_SLOT 22
+#define DAMIAO_ORIGIN_EDGE_SEQ_SLOT 18
 #endif
 #ifndef DAMIAO_ORIGIN_EDGE_SETTLE_US
 #define DAMIAO_ORIGIN_EDGE_SETTLE_US 1000 // 割り込みの後、これだけ待ってピンを読み直す[µs]
@@ -667,7 +667,7 @@ void receiveFeedback() {
 
 #ifdef DAMIAO_ORIGIN_SENSOR_ENABLED
 static_assert(DAMIAO_ORIGIN_SENSOR_SLOT >= kMotorCount * SLOTS_PER_MOTOR && DAMIAO_ORIGIN_SENSOR_SLOT < Rx16NUM,
-              "DAMIAO_ORIGIN_SENSOR_SLOTがモータの帰還と重なっている(モータ4台の時は使えない)");
+              "DAMIAO_ORIGIN_SENSOR_SLOTがモータの帰還と重なっている(19番はモータ4台の時は使えない)");
 
 // 原点センサーの値: 1=空 2=原点
 constexpr int16_t ORIGIN_EMPTY = 1;
