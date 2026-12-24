@@ -11,17 +11,22 @@
 namespace {
 
 uint32_t g_rx_queue_len = 0;      // 入れ直しの時に同じ設定で入れるため覚えておく
+uint32_t g_tx_queue_len = 0;
 uint32_t g_send_fail_count = 0;
 uint32_t g_reinstall_count = 0;
 
 } // namespace
 
-bool twaiInstall(uint32_t rx_queue_len) {
+bool twaiInstall(uint32_t rx_queue_len, uint32_t tx_queue_len) {
     g_rx_queue_len = rx_queue_len;
+    g_tx_queue_len = tx_queue_len;
     twai_general_config_t g_config =
         TWAI_GENERAL_CONFIG_DEFAULT((gpio_num_t)CAN_TX, (gpio_num_t)CAN_RX, TWAI_MODE_NORMAL);
     if (rx_queue_len > 0) {
         g_config.rx_queue_len = rx_queue_len;
+    }
+    if (tx_queue_len > 0) {
+        g_config.tx_queue_len = tx_queue_len;
     }
     // 1Mbps固定。Damiao(DM3520)・RobStride(EL05)とも既定は1Mbpsで、ros2canの他モードとも
     // 同じ(以前damiao.cppは #if CAN_BITRATE_1MBPS で切り替えていたが、ros2canのconfig.hppに
@@ -80,7 +85,7 @@ void twaiRecoverIfNeeded() {
     if (status.msgs_to_tx > 0 && (now_ms - last_msgs_to_tx_change_ms) > STUCK_THRESHOLD_MS) {
         twai_stop();
         twai_driver_uninstall();
-        twaiInstall(g_rx_queue_len);
+        twaiInstall(g_rx_queue_len, g_tx_queue_len);
         g_reinstall_count++;
         last_msgs_to_tx = 0;
         last_msgs_to_tx_change_ms = now_ms;

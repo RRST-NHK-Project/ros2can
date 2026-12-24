@@ -18,9 +18,9 @@
 #include "driver/twai.h"
 #include <Arduino.h>
 
-// TWAIドライバを1Mbps・全ID受信で入れて開始する。rx_queue_len は受信キューの長さ
-// (0なら既定値)。失敗したらfalse。
-bool twaiInstall(uint32_t rx_queue_len);
+// TWAIドライバを1Mbps・全ID受信で入れて開始する。rx_queue_len / tx_queue_len は
+// 受信・送信キューの長さ(0なら既定値の5)。失敗したらfalse。
+bool twaiInstall(uint32_t rx_queue_len, uint32_t tx_queue_len = 0);
 
 // Bus-Off・停止からの復帰と、ESP-IDF TWAIの送信停止(espressif/esp-idf#19068)対策。
 // 制御ループから毎回呼ぶ(中で100msごとに間引く)。

@@ -21,5 +21,9 @@ uint32_t serialLastValidRxMs();
 
 // Rx_16Data全体をロックしてoutへコピーする(outはRx16NUM個分)
 void serialSnapshotRx(int16_t *out);
+// 中継のノード: CANで受け取った指令を、USBで自機宛てのフレームを受け取った時と同じく反映する
+void serialInjectRx(const int16_t *values);
+// Tx_16Data全体をロックしてoutへコピーする(outはTx16NUM個分)
+void serialSnapshotTx(int16_t *out);
 // Tx_16Data[start]からcount個をロックして書き込む
 void serialWriteTx(int start, const int16_t *values, int count);

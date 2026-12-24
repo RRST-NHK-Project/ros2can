@@ -429,6 +429,19 @@ SPDX-License-Identifier: MIT
 #define DAMIAO_V_MAX 200.0f // RID22
 #define DAMIAO_T_MAX 10.0f  // RID23
 
+// 【中継: USBは1本で、Damiaoの基板を何枚も使う】(2026-12-24追加、BR独ステ4輪)
+// 何も書かなければ今までどおり(1枚の基板をUSBでPCにつなぐ)。仕組みは damiao_relay.hpp。
+//   ・HOST(USBにつなぐ基板): 自分のDEVICE_IDに加えて、ノードのDEVICE_IDのフレームもPCと
+//     やり取りし、CANでノードへ中継する。PCからは、Damiaoの基板が何枚もあるのと同じに見える。
+//       #define DAMIAO_RELAY_HOST
+//       #define DAMIAO_RELAY_NODES { {207, 2}, {208, 3}, {209, 4} } // {ノードのDEVICE_ID, 中継の番号1〜7}
+//   ・ノード(USBにつながない基板): 指令をUSBの代わりにCANでHOSTから受け取る。
+//       #define DAMIAO_RELAY_NODE 2 // 中継の番号(HOSTの表と同じ番号)。DEVICE_IDもHOSTの表と同じにする
+//   ・HOST・ノード・全部のESCが1本のCAN線に乗るので、ESCのESC_ID・MST_IDは全部違う番号にする。
+//   ・中継を使う時は、線の混み具合を下げるため DAMIAO_TASK_PERIOD_MS を10にする。
+// 制御の周期[ms](Damiaoへの指令と、中継の送信)。何も書かなければ5ms(200Hz)。
+// #define DAMIAO_TASK_PERIOD_MS 10
+
 // ================= RobStride関連 (MODE_ROBSTRIDEのみ有効) =================
 // MODE_ROBSTRIDEはMODE_DAMIAOと同様、ノード/スロット分配方式とは別系統で、
 // RobStride EduLite 05(EL05)の独自(私有)プロトコル(29bit拡張ID, 1Mbps)を

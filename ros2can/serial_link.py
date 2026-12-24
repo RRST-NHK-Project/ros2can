@@ -91,10 +91,20 @@ def probe_port(port: str, timeout_sec: float = 2.0,
     成功したら受信フレームの DEVICE_ID を返す。見つからなければ None。
     [port_scanner.cpp: open_serial_port() + read_frame() を移植]
     """
+    ids = probe_port_ids(port, timeout_sec=timeout_sec, settle_sec=settle_sec, collect_sec=0.0)
+    return ids[0] if ids else None
+
+
+def probe_port_ids(port: str, timeout_sec: float = 2.0, settle_sec: float = 0.5,
+                   collect_sec: float = 0.3) -> List[int]:
+    """probe_port() と同じだが、1本のポートに複数の DEVICE_ID のフレームが流れる
+    マイコン(2026-12 BR独ステのDamiao中継HOST: 自分の201と、CANで中継するノードの
+    207〜209を1本のUSBで送る)のために、最初のフレームを受け取ってから collect_sec 秒
+    受け続け、見えた DEVICE_ID をすべて返す(見つからなければ空)。"""
     try:
         ser = _open_raw_serial(port, timeout=0.05)
     except (OSError, serial.SerialException):
-        return None
+        return []
 
     try:
         _claim_tiocexcl(ser)
@@ -103,19 +113,27 @@ def probe_port(port: str, timeout_sec: float = 2.0,
         time.sleep(settle_sec)
 
         parser = FrameParser()
+        ids: List[int] = []
         deadline = time.monotonic() + timeout_sec
         while time.monotonic() < deadline:
             waiting = ser.in_waiting
             data = ser.read(waiting if waiting else 1)
-            if data:
-                parser.feed(data)
+            if not data:
+                continue
+            parser.feed(data)
+            while True:
                 frame = parser.pop_frame()
-                if frame is not None:
-                    device_id, _values = frame
-                    return device_id
-        return None
+                if frame is None:
+                    break
+                device_id, _values = frame
+                if device_id not in ids:
+                    ids.append(device_id)
+                    if len(ids) == 1:
+                        # 最初のIDが見えたら、残りはcollect_sec秒だけ待つ
+                        deadline = min(deadline, time.monotonic() + collect_sec)
+        return ids
     except (OSError, serial.SerialException):
-        return None
+        return []
     finally:
         _release_tiocexcl(ser)
         try:
@@ -182,10 +200,12 @@ class SerialLink:
             frames.append(frame)
         return frames
 
-    def write_data(self, data: List[int]) -> None:
+    def write_data(self, data: List[int], device_id: Optional[int] = None) -> None:
+        """device_id を省略すると、このリンクを開いた時の DEVICE_ID で送る。
+        1本のポートで複数の DEVICE_ID を扱う場合(HardwareManager参照)は宛先を指定する。"""
         if self._ser is None:
             return
-        frame = encode_frame(self.device_id, data)
+        frame = encode_frame(self.device_id if device_id is None else device_id, data)
         try:
             self._ser.write(frame)
         except (OSError, serial.SerialException) as exc:

@@ -69,6 +69,7 @@
 
 #include "damiao.hpp"
 #include "config.hpp"
+#include "damiao_relay.hpp"
 #include "defs.hpp"
 #include "frame_data.hpp"
 #include "serial_task.hpp"
@@ -82,6 +83,11 @@
 namespace {
 
 constexpr int SLOTS_PER_MOTOR = 6;
+
+// 制御の周期[ms]。config.hppで書かなければ5ms(200Hz)。中継の構成では10ms(線の混み具合を下げる)
+#ifndef DAMIAO_TASK_PERIOD_MS
+#define DAMIAO_TASK_PERIOD_MS 5
+#endif
 // スロット1LSBあたりの物理量。PC側(damiao_ctrl/slot_layout.hpp)と一致させること。
 constexpr double POS_SCALE = 0.001;   // rad
 constexpr double VEL_SCALE = 0.01;    // rad/s (最高58.6rad/sを表すため0.01単位)
@@ -519,15 +525,21 @@ int16_t physicalToSlot(double physical_value, double scale) {
 void receiveFeedback() {
     twai_message_t rx_msg;
     while (twai_receive(&rx_msg, 0) == ESP_OK) {
+        if (relayHandleCan(rx_msg)) {
+            continue; // 中継(HOST/ノード)のフレーム。damiao_relay.cppで処理した
+        }
         if (rx_msg.extd || rx_msg.data_length_code != 8) {
             continue; // Damiaoの標準フィードバックフレームではない
         }
         const uint8_t *d = rx_msg.data;
         if (isRegisterReply(d)) {
             // 内部の位置(レジスタ80)の返信。脱力中に読んだ値で上書きする。
+            // 返信はそのESCのMST_IDで届く。CAN IDも確かめる(1本の線に何枚もの基板が
+            // つながる中継の構成では、他の基板が送った0x7FFの読み出し要求なども見えるため)。
             if (d[2] == 0x33 && d[3] == RID_P_M) {
                 for (int m = 0; m < kMotorCount; m++) {
-                    if (d[0] == (kMotors[m].esc_id & 0xFF) && !g_enabled[m]) {
+                    if (d[0] == (kMotors[m].esc_id & 0xFF) && rx_msg.identifier == kMotors[m].master_id &&
+                        !g_enabled[m]) {
                         float v;
                         std::memcpy(&v, &d[4], 4);
                         if (std::isfinite(v)) {
@@ -596,8 +608,14 @@ void damiaoInit() {
         g_init_step[m] = INIT_IDLE;
         g_latched[m] = true; // PCが0を送るまで動かさない
     }
-    // 受信キューは返事が数台分まとめて届いても溢れないよう少し長めにする
+    // 受信キューは返事が数台分まとめて届いても溢れないよう少し長めにする。
+    // 中継の構成では、線上の全部(8台のESCの指令と返事、中継)が届くので、さらに長くし、
+    // 送信キューも中継の分(1周期に最大18通)を入れられるようにする。
+#if DAMIAO_RELAY_ENABLED
+    if (!twaiInstall(64, 32)) {
+#else
     if (!twaiInstall(16)) {
+#endif
         Serial.println("[ERR] damiao: TWAI install failed");
         while (1)
             ;
@@ -609,7 +627,9 @@ void damiaoTask(void *pvParameters) {
         twaiRecoverIfNeeded();
         receiveFeedback();
         sendCommands();
+        relayTick(millis()); // 中継(HOST: 指令をノードへ、ノード: 帰還をHOSTへ)。使わない時は何もしない
         requestFeedbackWhileDisabled();
-        vTaskDelay(5); // 200Hz (ros2canのcubemars.cpp/robomas.cppと同じ周期)
+        // 既定は5ms=200Hz (ros2canのcubemars.cpp/robomas.cppと同じ周期)。中継の構成では10ms
+        vTaskDelay(pdMS_TO_TICKS(DAMIAO_TASK_PERIOD_MS));
     }
 }

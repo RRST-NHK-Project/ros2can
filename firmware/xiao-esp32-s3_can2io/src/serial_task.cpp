@@ -40,6 +40,7 @@ SPDX-License-Identifier: MIT
 ====================================================================*/
 
 #include "config.hpp"
+#include "damiao_relay.hpp"
 #include "defs.hpp"
 #include "frame_data.hpp"
 #include "status_led.hpp"
@@ -93,6 +94,24 @@ uint32_t serialLastValidRxMs() {
 void serialSnapshotRx(int16_t *out) {
     portENTER_CRITICAL(&g_frame_lock);
     std::memcpy(out, (const void *)Rx_16Data, sizeof(int16_t) * Rx16NUM);
+    portEXIT_CRITICAL(&g_frame_lock);
+}
+
+// 中継のノード(damiao_relay.cpp)が、CANでHOSTから受け取った指令を、USBで自機宛ての
+// フレームを受け取った時と同じように反映する(指令の途絶の見張りもこの時刻で動く)。
+void serialInjectRx(const int16_t *values) {
+    portENTER_CRITICAL(&g_frame_lock);
+    std::memcpy((void *)Rx_16Data, values, sizeof(int16_t) * Rx16NUM);
+    portEXIT_CRITICAL(&g_frame_lock);
+    uint32_t now = millis();
+    g_last_valid_rx_ms = now == 0 ? 1 : now;
+    statusLedPulseSerial();
+}
+
+// Tx_16Data全体をロックしてコピーする(中継のノードがHOSTへ帰還を送る時に使う)。
+void serialSnapshotTx(int16_t *out) {
+    portENTER_CRITICAL(&g_frame_lock);
+    std::memcpy(out, (const void *)Tx_16Data, sizeof(int16_t) * Tx16NUM);
     portEXIT_CRITICAL(&g_frame_lock);
 }
 
@@ -167,16 +186,10 @@ void rxTask(void *) {
 }
 
 // ================= TX =================
-// 送信用関数
-void send_frame() {
-    int16_t tx_data_snapshot[Tx16NUM] = {0};
-
-    portENTER_CRITICAL(&g_frame_lock);
-    std::memcpy(tx_data_snapshot, (const void *)Tx_16Data, sizeof(tx_data_snapshot));
-    portEXIT_CRITICAL(&g_frame_lock);
-
+// 1フレーム(DEVICE_ID = id、値 = values 24個)を組み立てて送る
+static void send_frame_values(uint8_t id, const int16_t *tx_data_snapshot) {
     Tx_8Data[0] = START_BYTE;
-    Tx_8Data[1] = DEVICE_ID;
+    Tx_8Data[1] = id;
     Tx_8Data[2] = Tx16NUM * 2;
 
     uint8_t checksum = 0;
@@ -197,6 +210,33 @@ void send_frame() {
     //     Serial.write(Tx_8Data, sizeof(Tx_8Data));
     // #endif
     Serial.write(Tx_8Data, sizeof(Tx_8Data));
+}
+
+// 送信用関数
+void send_frame() {
+    if (relayIsNode()) {
+        return; // 中継のノードはUSBで何も送らない(帰還はCANでHOSTへ送る)
+    }
+    // 中継のHOST: 1回に1フレームだけ、自分→ノード→…の順に送る(一度に何フレームも書くと
+    // USBで送り切れずにフレームが途中で切れたため。damiao_relay.hpp参照)。
+    // ノードの番で、そのノードの帰還が新しく届いていなければ何も送らない(途絶がPCに見える)。
+    const int relay_count = relayPcFrameCount();
+    if (relay_count > 0) {
+        static int turn = 0;
+        const int now_turn = turn;
+        turn = (turn + 1) % (relay_count + 1);
+        if (now_turn > 0) {
+            relaySendPcFrame(now_turn - 1, send_frame_values);
+            return;
+        }
+    }
+    int16_t tx_data_snapshot[Tx16NUM] = {0};
+
+    portENTER_CRITICAL(&g_frame_lock);
+    std::memcpy(tx_data_snapshot, (const void *)Tx_16Data, sizeof(tx_data_snapshot));
+    portEXIT_CRITICAL(&g_frame_lock);
+
+    send_frame_values(DEVICE_ID, tx_data_snapshot);
 }
 
 // ================= RX =================
@@ -244,7 +284,17 @@ void receive_frame() {
             break;
 
         case WAIT_CHECKSUM:
-            if (rx_checksum == b && rx_id == DEVICE_ID) { // データが破損していないこと，IDが自機と一致することを確認
+            if (rx_checksum == b && rx_id != DEVICE_ID && !relayIsNode()) {
+                // 中継のHOST: ノード宛てのフレームなら、CANで中継するために覚える
+                int16_t relay_values[Rx16NUM] = {0};
+                for (int i = 0; i < rx_len / 2; i++) {
+                    relay_values[i] = (int16_t)((rx_buf[i * 2] << 8) | rx_buf[i * 2 + 1]);
+                }
+                relayAcceptPcFrame(rx_id, relay_values);
+            }
+            // データが破損していないこと，IDが自機と一致することを確認
+            // (中継のノードはUSBのフレームを使わない。指令はCANでHOSTから受け取る)
+            if (rx_checksum == b && rx_id == DEVICE_ID && !relayIsNode()) {
 
                 statusLedPulseSerial(); // シリアル受信時にLEDをパルス点灯させる
 
