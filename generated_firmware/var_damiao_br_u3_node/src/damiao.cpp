@@ -352,6 +352,10 @@ void stepInit(int m, uint32_t now_ms) {
     if ((int32_t)(now_ms - g_init_next_ms[m]) < 0) {
         return;
     }
+    // 設定の書き込み(0x7FF)は、中継の構成では自分の順番が来るまで待つ(damiao_relay.hpp)
+    if ((g_init_step[m] == INIT_TIMEOUT || g_init_step[m] == INIT_CMODE) && !relayConfigTurn()) {
+        return;
+    }
     const uint16_t id = kMotors[m].esc_id;
     switch (g_init_step[m]) {
     case INIT_DISABLE:
@@ -514,6 +518,17 @@ void sendCommands() {
 // (公式STM32サンプルの帰還要求 0x7FF/0xCC は、このDM3520では返信が
 //  無かったため使わない。2026-10-14実機確認)
 void requestFeedbackWhileDisabled() {
+    // 内部の位置(レジスタ80)の読み出し(0x7FF)。中継の構成では自分の順番が来てから送る
+    static bool read_due[kMotorCount] = {false};
+    if (relayConfigTurn()) {
+        for (int m = 0; m < kMotorCount; m++) {
+            if (read_due[m] && !g_enabled[m] && g_init_step[m] == INIT_IDLE) {
+                readRegister(kMotors[m].esc_id, RID_P_M);
+            }
+            read_due[m] = false;
+        }
+    }
+
     constexpr uint32_t PERIOD_MS = 20; // 50Hz
     static uint32_t last_ms = 0;
     const uint32_t now_ms = millis();
@@ -528,7 +543,7 @@ void requestFeedbackWhileDisabled() {
             continue; // Enable中は制御フレームへの返信で帰還が来る。シーケンス中も送らない
         }
         if (tick % 10 == 0) { // 0.2秒ごとに内部の位置(レジスタ80)を読む
-            readRegister(kMotors[m].esc_id, RID_P_M);
+            read_due[m] = true;
         }
         // 故障(通信喪失13など)はClearErrorを送るまでモータ側に残り続ける。消すのは、
         // PCが0を送ってラッチが外れてから(ClearErrorも状態フレームを返し、Enableはしない)。
@@ -804,6 +819,7 @@ void damiaoTask(void *pvParameters) {
     while (1) {
         twaiRecoverIfNeeded();
         receiveFeedback();
+        relayTurnTick(millis()); // 中継: 設定の読み書き(0x7FF)をしてよい基板の順番。使わない時は何もしない
         sendCommands();
         relayTick(millis()); // 中継(HOST: 指令をノードへ、ノード: 帰還をHOSTへ)。使わない時は何もしない
         requestFeedbackWhileDisabled();

@@ -443,6 +443,10 @@ SPDX-License-Identifier: MIT
 #define DAMIAO_RELAY_NODE 3 // HOSTの表の番号と同じ
 #define DAMIAO_TASK_PERIOD_MS 10
 
+// 原点センサーの黒線(信号)をつなぐピン。何も書かなければ ENC2_A(GPIO5)。
+// この基板だけ ENC1 ポートにつなぐ(ENC2 で信号が届かなくなったため)
+#define DAMIAO_ORIGIN_SENSOR_PIN ENC1_A // GPIO3
+
 // ================= RobStride関連 (MODE_ROBSTRIDEのみ有効) =================
 // MODE_ROBSTRIDEはMODE_DAMIAOと同様、ノード/スロット分配方式とは別系統で、
 // RobStride EduLite 05(EL05)の独自(私有)プロトコル(29bit拡張ID, 1Mbps)を

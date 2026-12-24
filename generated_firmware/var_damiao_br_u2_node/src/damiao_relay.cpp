@@ -24,6 +24,7 @@ namespace {
 
 constexpr uint32_t RELAY_CMD_BASE = 0x300; // HOST -> ノード(指令)
 constexpr uint32_t RELAY_FB_BASE = 0x380;  // ノード -> HOST(帰還)
+constexpr uint32_t RELAY_TURN_ID = 0x300;  // HOST -> 全ノード(0x7FFの順番。番号0は中継では使わない)
 constexpr int SLOTS_PER_CHUNK = 4;
 constexpr int CHUNK_COUNT = Rx16NUM / SLOTS_PER_CHUNK; // 6
 constexpr uint32_t SEND_TIMEOUT_MS = 2;
@@ -96,7 +97,14 @@ int chunkOf(uint32_t id, uint32_t base, int k) {
     return (int)(id - first);
 }
 
+bool g_config_turn = false; // この周期に 0x7FF を送ってよいか(damiaoTaskだけが触る)
+
 #if defined(DAMIAO_RELAY_HOST)
+
+// 1枚の持ち時間[ms]。ノードは順番を最大1周期(DAMIAO_TASK_PERIOD_MS)遅れて読み、送信待ちの列に
+// 残っている間も次の基板と重ならないように、2周期より短くしない
+constexpr uint32_t TURN_MS = 20;
+static_assert(TURN_MS >= 2 * DAMIAO_TASK_PERIOD_MS, "TURN_MS は DAMIAO_TASK_PERIOD_MS の2倍以上にする");
 
 struct RelayNodeIds {
     uint8_t device_id; // PCとのフレームのDEVICE_ID
@@ -132,6 +140,7 @@ ChunkAssembler g_fb_asm[kNodeCount];                 // damiaoTaskだけが触�
 
 static_assert(DAMIAO_RELAY_NODE >= 1 && DAMIAO_RELAY_NODE <= 7, "DAMIAO_RELAY_NODE は1〜7");
 ChunkAssembler g_cmd_asm; // damiaoTaskだけが触る
+bool g_turn_received = false; // 最後に届いた順番が自分だったか(damiaoTaskだけが触る)
 
 #endif
 
@@ -168,6 +177,10 @@ bool relayHandleCan(const twai_message_t &msg) {
         return true;
     }
 #elif defined(DAMIAO_RELAY_NODE)
+    if (id == RELAY_TURN_ID) {
+        g_turn_received = msg.data[0] == DAMIAO_RELAY_NODE; // 何通か溜まっていたら最後の1通が正しい
+        return true;
+    }
     const int c = chunkOf(id, RELAY_CMD_BASE, DAMIAO_RELAY_NODE);
     if (c >= 0 && g_cmd_asm.add(c, msg.data, DAMIAO_RELAY_CMD_CHUNKS)) {
         // USBで自機宛てのフレームを受け取った時と同じ扱い(指令の途絶の見張りもこれで動く)
@@ -175,6 +188,34 @@ bool relayHandleCan(const twai_message_t &msg) {
     }
 #endif
     return true; // 中継の番号帯のフレームは、自分宛てでなくてもDamiaoの処理に回さない
+}
+
+void relayTurnTick(uint32_t now_ms) {
+#if defined(DAMIAO_RELAY_HOST)
+    static uint32_t last_ms = 0;
+    static int turn = 0; // 0 = HOST自身、1〜 = kNodes の順
+    g_config_turn = false;
+    if (now_ms - last_ms < TURN_MS) {
+        return;
+    }
+    last_ms = now_ms;
+    turn = (turn + 1) % (kNodeCount + 1);
+    twai_message_t msg = {};
+    msg.identifier = RELAY_TURN_ID;
+    msg.extd = 0;
+    msg.data_length_code = 8;
+    msg.data[0] = (turn == 0) ? 0 : (uint8_t)kNodes[turn - 1].number;
+    twaiSend(msg, SEND_TIMEOUT_MS);
+    g_config_turn = (turn == 0);
+#elif defined(DAMIAO_RELAY_NODE)
+    (void)now_ms;
+    g_config_turn = g_turn_received;
+    g_turn_received = false;
+#endif
+}
+
+bool relayConfigTurn() {
+    return g_config_turn;
 }
 
 void relayTick(uint32_t now_ms) {
@@ -259,6 +300,8 @@ bool relaySendPcFrame(int index, void (*send)(uint8_t device_id, const int16_t *
 
 bool relayHandleCan(const twai_message_t &) { return false; }
 void relayTick(uint32_t) {}
+void relayTurnTick(uint32_t) {}
+bool relayConfigTurn() { return true; }
 bool relayIsNode() { return false; }
 bool relayAcceptPcFrame(uint8_t, const int16_t *) { return false; }
 int relayPcFrameCount() { return 0; }
