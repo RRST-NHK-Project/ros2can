@@ -439,6 +439,8 @@ SPDX-License-Identifier: MIT
 //       #define DAMIAO_RELAY_NODE 2 // 中継の番号(HOSTの表と同じ番号)。DEVICE_IDもHOSTの表と同じにする
 //   ・HOST・ノード・全部のESCが1本のCAN線に乗るので、ESCのESC_ID・MST_IDは全部違う番号にする。
 //   ・中継を使う時は、線の混み具合を下げるため DAMIAO_TASK_PERIOD_MS を10にする。
+//   ・ESCの設定の読み書き(0x7FF)は全部の基板が同じCAN IDを使うので、HOSTが順番を知らせ、
+//     呼ばれた基板だけが送る(2026-12-24 Kahoさん)。HOSTとノードは必ず同じ版のファームにそろえる。
 // 制御の周期[ms](Damiaoへの指令と、中継の送信)。何も書かなければ5ms(200Hz)。
 // #define DAMIAO_TASK_PERIOD_MS 10
 
